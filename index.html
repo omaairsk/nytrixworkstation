@@ -567,14 +567,20 @@
             if (!currentUser) return;
             try {
                 // Profile
-                const { data: profile } = await workstationClient.from('profiles').select('*').eq('id', currentUser.id).single();
+                const { data: profile } = await sbRequest(() => workstationClient.from('profiles').select('*').eq('id', currentUser.id).single());
                 if (profile) {
                     document.getElementById('prof-street').value = profile.street || '';
                     document.getElementById('prof-city').value = profile.city || '';
                     document.getElementById('prof-zip').value = profile.zip || '';
                 }
-                // Orders
-                const { data: orders } = await workstationClient.from('orders').select('*').eq('user_id', currentUser.id);
+                
+                // Orders (Admin sees all, Users see their own)
+                let ordersQuery = workstationClient.from('orders').select('*');
+                if (!isAdmin) {
+                    ordersQuery = ordersQuery.eq('user_id', currentUser.id);
+                }
+                
+                const { data: orders } = await sbRequest(() => ordersQuery);
                 if (orders && orders.length > 0) {
                     const container = document.getElementById('orders-container');
                     container.innerHTML = '';
@@ -589,10 +595,20 @@
             const container = document.getElementById('orders-container');
             const orderEl = document.createElement('div');
             orderEl.className = 'bg-black/40 border border-white/5 p-8 rounded-[2rem] flex justify-between items-center hover:border-blue-500/30 transition';
+            
+            // Add a client identifier tag if the admin is viewing someone else's order
+            const adminTag = isAdmin && order.user_id !== currentUser.id 
+                ? `<p class="text-[8px] font-black uppercase text-blue-400 mt-2 tracking-widest">Client ID: ${order.user_id.substring(0,8)}</p>` 
+                : '';
+
             orderEl.innerHTML = `
                 <div class="flex items-center gap-6">
                     <div class="w-14 h-14 bg-blue-500/10 rounded-2xl flex items-center justify-center text-blue-400"><i class="fa-solid fa-database text-2xl"></i></div>
-                    <div><h4 class="font-black text-lg text-white">${order.plan_name}</h4><p class="text-[10px] font-black uppercase text-zinc-600 mt-1">${order.status || 'Active'}</p></div>
+                    <div>
+                        <h4 class="font-black text-lg text-white">${order.plan_name}</h4>
+                        <p class="text-[10px] font-black uppercase text-zinc-600 mt-1">${order.status || 'Active'}</p>
+                        ${adminTag}
+                    </div>
                 </div>
                 <div class="text-right font-black text-blue-400 text-xl">₹${order.amount}</div>
             `;
@@ -618,20 +634,30 @@
         };
 
         window.confirmOrder = async function() {
+            const orderAmount = Math.floor(selectedPlan.price * 1.18);
             const orderData = {
                 user_id: currentUser.id,
                 plan_name: selectedPlan.title,
-                amount: Math.floor(selectedPlan.price * 1.18),
+                amount: orderAmount,
                 status: 'In Progress'
             };
+
             try {
-                await workstationClient.from('orders').insert([orderData]);
+                await sbRequest(() => workstationClient.from('orders').insert([orderData]));
                 renderOrder(orderData);
                 showToast("Node Dispatched to Cloud");
             } catch (error) {
+                console.error("Order Sync Error:", error);
                 renderOrder(orderData);
-                showToast("Local Node Initialized");
+                showToast("Node Initialized Locally (Sync Pending Table Setup)");
             }
+            
+            // --- Auto WhatsApp Notification ---
+            const waMessage = `Hello Nytrix Team! 🚀\n\nI have successfully initiated a new deployment node.\n\n*User Identifier:* ${currentUser.email}\n*Package Selected:* ${selectedPlan.title}\n*Total Investment:* ₹${orderAmount}\n\nPlease verify and acknowledge my deployment request.`;
+            const waUrl = `https://wa.me/919593849813?text=${encodeURIComponent(waMessage)}`;
+            window.open(waUrl, '_blank');
+            // ----------------------------------
+            
             closePaymentModal();
         };
 
